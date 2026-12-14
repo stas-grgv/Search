@@ -62,6 +62,11 @@ struct Page: View {
             if let page = tab.page, let browser {
                 InternalPageView(browser: browser, tab: tab, page: page, corner: corner, squareTop: squareTop)
             }
+            if let document = tab.markdown {
+                LocalMarkdownView(tab: tab, document: document)
+                    .id(ObjectIdentifier(document))
+                    .clipShape(Metrics.cardOutline(corner, squareTop: squareTop))
+            }
 
             // In a stack of its own, so that going to another tab takes the
             // picture off at once: the stage is one Page from tab to tab
@@ -110,6 +115,26 @@ struct Page: View {
                     .transition(.opacity)
             }
 
+            if tab.away {
+                // Its page went to another window, picked there (see
+                // Twins.takeLivePage): the picture of it dimmed, and a way to
+                // have it back. Anywhere on it does, as the button does.
+                VStack(spacing: 10) {
+                    Text("Showing in another window")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.ink)
+                    Button("Bring here") { browser?.select(tab, taking: true) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.ground.opacity(tab.cover == nil ? 1 : 0.75))
+                .contentShape(Rectangle())
+                .onTapGesture { browser?.select(tab, taking: true) }
+                .transition(.opacity)
+            }
+
             if let failure = tab.failure {
                 Trouble(message: failure) { tab.reload() }
                     .transition(.opacity)
@@ -120,6 +145,7 @@ struct Page: View {
         .animation(Motion.quick, value: tab.page?.kind)
         .animation(Motion.quick, value: tab.failure)
         .animation(Motion.quick, value: tab.floating)
+        .animation(Motion.quick, value: tab.away)
         .animation(Motion.quick, value: tab.reader)
         .animation(Motion.timed(.easeOut(duration: 0.2)), value: tab.cover == nil)
     }
@@ -292,6 +318,10 @@ private struct HistoryList: View {
 struct WebStage: NSViewRepresentable {
     let page: NSView?
     var corner: CGFloat = 0
+    /// How far the page's top lies under a line drawn over it (LittleView),
+    /// which WebKit keeps the page's start out from under. Set by every
+    /// stage that shows the page, so one that has none (0) takes it back off.
+    var top: CGFloat = 0
 
     // The hosted page's previous bounds are not an ideal size for this layout.
     // Accept the offered room so a window can shrink around its browser chrome.
@@ -306,6 +336,9 @@ struct WebStage: NSViewRepresentable {
     func updateNSView(_ view: StageView, context: Context) {
         view.corner = corner
         view.show(page)
+        if #available(macOS 26, *), let web = page as? WKWebView, web.obscuredContentInsets.top != top {
+            web.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        }
     }
 }
 
@@ -365,6 +398,14 @@ final class StageView: NSView {
     /// (see Tab.immersed). The tests' too.
     var chromeBack: (WKWebView) -> Void = { web in
         Browsers.all.lazy.flatMap(\.tabs).first { $0.built === web }?.immersed = false
+    }
+
+    /// Settings › Keep the window in use during full screen. Its own property for the tests.
+    var keepsWindow: () -> Bool = { Shared.prefs.keepsWindow }
+
+    /// How macOS is asked to go to the video's Space. Its own property for the tests, which can't go full screen.
+    var bringFront: (WKWebView) -> Void = { web in
+        web.window?.makeKeyAndOrderFront(nil)
     }
 
     /// Pages on a call — camera, microphone or screen in use — kept here
@@ -610,6 +651,9 @@ final class StageView: NSView {
     /// show and, with the column gone, nothing left to click. So the column
     /// stays whatever becomes of the video, and the page is taken back here
     /// once WebKit has let go of it, whenever that is.
+    /// With Settings › Keep the window in use during full screen on, choosing
+    /// the tab brings the video to the front and the page still comes back
+    /// here whenever WebKit lets go of it.
     private func bringHome() {
         homecoming = nil
         guard let web = stranded else { return }
@@ -641,9 +685,17 @@ final class StageView: NSView {
     /// from this window that the tab was chosen: from the video's own Space,
     /// a link it opened or a popup closing itself lands on the same tab, with
     /// the video still being watched, and it stays until it is left.
+    /// With the window kept in use, making the video's window key takes
+    /// macOS to its Space while the video stays full screen.
     private func release(_ web: WKWebView) {
+        let keepsWindow = self.keepsWindow()
+        guard !keepsWindow || web.fullscreenState == .inFullscreen else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.stranded === web else { return }
+            if keepsWindow {
+                if web.fullscreenState == .inFullscreen { self.bringFront(web) }
+                return
+            }
             self.chromeBack(web)
             if self.window?.isKeyWindow == true { self.endFullScreen(web) }
         }

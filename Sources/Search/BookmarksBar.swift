@@ -6,8 +6,10 @@ extension Browser {
         guard prefs.bookmarksBar else { return false }
         // Folded away, the bar goes with the tabs, except on a new tab when
         // it is asked for on new tabs only: there it is the way to the
-        // bookmarks with the column out of sight (#1625).
-        if folded {
+        // bookmarks with the column out of sight (#1625). With the address in
+        // its row above the page, that row stays when the column folds, and
+        // the bar stays under it, as in other browsers (reported by email).
+        if folded, !prefs.toolbar {
             return prefs.sidebar && prefs.bookmarksNewTabOnly && active?.isBlank == true
         }
         return !prefs.bookmarksNewTabOnly || (active?.isBlank ?? true)
@@ -23,7 +25,7 @@ extension Browser {
 // Off unless asked for — Settings › Tabs, or Bookmarks › Show Bookmarks Bar
 // — since the page gives up a strip of its height to it. It goes with the
 // tabs when they fold away (⌘S), except on a new tab with Show the
-// bookmarks bar only on new tabs. A video filling the screen takes the bar away.
+// bookmarks bar only on new tabs, or under the address's row above the page. A video filling the screen takes the bar away.
 //
 // Icons only (idea 980), also off unless asked for: every bookmark as its
 // icon alone, its name on hover, as Edge's "Show icons only" and Vivaldi's
@@ -135,20 +137,26 @@ struct BookmarksBar: View {
                 ZStack {
                     // On glass the window's ground, colour and all, shows
                     // through (Glass.swift).
-                    if browser.homeBehindChrome {
-                        Palette.ground.opacity(HomeBackground.chromeTint)
+                    if browser.homeCanShow {
+                        HomeBlend(mix: browser.washMix, atRest: browser.homeBehindChrome) {
+                            ground == .frame ? Palette.frame : Palette.ground
+                        } home: {
+                            Palette.ground.opacity(HomeBackground.chromeTint)
+                        }
                     } else if !browser.glassy {
                         ground == .frame ? Palette.frame : Palette.ground
                     }
                     // The tabs' wash carried on under them, or the colour
                     // stopped at the bar's edge.
-                    if !browser.glassy && !browser.homeBehindChrome { SpaceWash(look: browser.wash) }
+                    if !browser.glassy { SpaceWash(look: browser.chromeWash, mix: browser.washMix) }
                 }
             }
         }
         .overlay(alignment: .bottom) {
             if ground == .own { Rectangle().fill(Palette.hairline).frame(height: 1) }
         }
+        // On a Bold space, its greys, unless the bar has a ground of its own.
+        .transformEnvironment(\.greys) { if browser.boldGround && ground != .own { $0 = .bold } }
     }
 
     /// The » at the bar's end, when some don't fit: a menu of those.
@@ -490,7 +498,7 @@ struct SideBookmarks: View {
                             // in a Finder list.
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(Palette.muted)
+                                .foregroundStyle(greys.bold ? greys.muted : Palette.muted)
                                 .rotationEffect(.degrees(isOpen ? 90 : 0))
                                 .opacity(node.isFolder ? 1 : 0)
                                 .frame(width: 8)
@@ -508,7 +516,7 @@ struct SideBookmarks: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .foregroundStyle(prefs.highContrastText || hovering ? Palette.ink : Palette.ink.opacity(0.75))
+            .foregroundStyle(greys.bold ? (hovering ? Palette.ink : greys.muted) : prefs.highContrastText || hovering ? Palette.ink : Palette.ink.opacity(0.75))
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovering ? greys.hover : .clear))
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .onTapGesture {
